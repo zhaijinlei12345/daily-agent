@@ -29,6 +29,9 @@ export const readNoteTool = betaZodTool({
     try {
       return await readNote(filename);
     } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return `笔记不存在：${filename}`;
+      }
       return `读取失败：${(err as Error).message}`;
     }
   },

@@ -2,12 +2,17 @@ import Anthropic from "@anthropic-ai/sdk";
 import { listNotesTool, readNoteTool, saveNoteTool } from "./tools.js";
 import { NOTES_DIR } from "./notes.js";
 
-const MODEL = "claude-opus-5-5";
+const MODEL = process.env.MODEL ?? "claude-opus-5-5";
+const MAX_ITERATIONS = 20; // 防止模型无限调用工具、失控烧钱
+
+// 按 claude-opus-5-5 价格估算（美元 / 每百万 token），换了模型需要同步改
+const INPUT_PRICE_PER_MTok = 4;
+const OUTPUT_PRICE_PER_MTok = 20;
 
 const SYSTEM_PROMPT = `你是一个「日常效率助手」。用户交给你一个任务，你要自己决定怎么做，通常包括：
 
 1. 需要事实或最新信息时，用 web_search 搜索、用 web_fetch 抓取网页；
-2. 把结果整理成结构清晰、要点明确的中文 Markdown；
+2. 把结果整理成结构清晰、要点明确的中文 Markdown，信息来自网页时在笔记里附上来源链接；
 3. 用 save_note 保存成笔记，文件名用有意义的短横线命名（如 "vue3-vs-react"）；
 4. 完成后用一两句话总结：保存到了哪里、有哪些要点。
 
@@ -28,6 +33,7 @@ async function main() {
   const runner = client.beta.messages.toolRunner({
     model: MODEL,
     max_tokens: 16000,
+    max_iterations: MAX_ITERATIONS,
     system: SYSTEM_PROMPT,
     tools: [
       saveNoteTool,
@@ -39,7 +45,14 @@ async function main() {
     messages: [{ role: "user", content: task }],
   });
 
+  // 统计整个会话的 token 用量，跑完打印估算成本
+  let inputTokens = 0;
+  let outputTokens = 0;
+
   for await (const message of runner) {
+    inputTokens += message.usage?.input_tokens ?? 0;
+    outputTokens += message.usage?.output_tokens ?? 0;
+
     for (const block of message.content) {
       if (block.type === "text") {
         process.stdout.write(block.text);
@@ -52,11 +65,24 @@ async function main() {
         } else if (block.name === "list_notes") {
           console.log(`\n📚 列出已有笔记`);
         }
+      } else if (block.type === "server_tool_use") {
+        if (block.name === "web_search") {
+          console.log(`\n🔍 联网搜索中…`);
+        } else if (block.name === "web_fetch") {
+          console.log(`\n📄 抓取网页中…`);
+        }
       }
     }
   }
 
-  console.log(`\n\n✅ 完成。笔记目录：${NOTES_DIR}\n`);
+  const costUsd =
+    (inputTokens / 1_000_000) * INPUT_PRICE_PER_MTok +
+    (outputTokens / 1_000_000) * OUTPUT_PRICE_PER_MTok;
+
+  console.log(`\n\n✅ 完成。笔记目录：${NOTES_DIR}`);
+  console.log(
+    `   本次用量：输入 ${inputTokens} / 输出 ${outputTokens} tokens，约 $${costUsd.toFixed(4)}\n`,
+  );
 }
 
 main().catch((err) => {

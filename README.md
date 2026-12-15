@@ -70,4 +70,6 @@ src/
 ## 自定义
 
 - 想加新工具？在 `src/tools.ts` 里用 `betaZodTool` 再定义一个，然后加进 `index.ts` 的 `tools` 数组即可。
-- 想换模型？改 `index.ts` 顶部的 `MODEL`。
+- 想换模型？设置 `MODEL` 环境变量（默认 `claude-opus-5-5`），或改 `index.ts` 顶部。
+- 笔记目录：默认 `./notes`，可用 `NOTES_DIR` 环境变量改。
+- 每次运行结束会打印本次的 token 用量和估算成本（按 `claude-opus-5-5` 价格）。
