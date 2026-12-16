@@ -1,3 +1,4 @@
+import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import { listNotesTool, readNoteTool, saveNoteTool } from "./tools.js";
 import { NOTES_DIR } from "./notes.js";
@@ -34,13 +35,16 @@ async function main() {
     model: MODEL,
     max_tokens: 16000,
     max_iterations: MAX_ITERATIONS,
-    system: SYSTEM_PROMPT,
+    // 系统提示词是稳定前缀，加缓存标记，多轮调用时命中缓存更省钱
+    system: [
+      { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+    ],
     tools: [
       saveNoteTool,
       readNoteTool,
       listNotesTool,
-      { type: "web_search_20260318", name: "web_search" },
-      { type: "web_fetch_20260318", name: "web_fetch" },
+      { type: "web_search_20260318", name: "web_search", max_uses: 10 },
+      { type: "web_fetch_20260318", name: "web_fetch", max_uses: 8 },
     ],
     messages: [{ role: "user", content: task }],
   });
@@ -86,9 +90,16 @@ async function main() {
 }
 
 main().catch((err) => {
+  // 从具体到笼统的顺序判断，给用户最明确的提示
   if (err instanceof Anthropic.AuthenticationError) {
     console.error("\n❌ 认证失败：没有可用的 Claude 凭据。");
-    console.error("   请先运行 `ant auth login` 登录，或设置 ANTHROPIC_API_KEY 环境变量。");
+    console.error("   请运行 `ant auth login` 登录，或在 .env 里设置 ANTHROPIC_API_KEY。");
+  } else if (err instanceof Anthropic.RateLimitError) {
+    console.error("\n❌ 触发限流了，稍等一会儿再试。");
+  } else if (err instanceof Anthropic.APIConnectionError) {
+    console.error("\n❌ 网络连接失败，检查网络或代理设置。");
+  } else if (err instanceof Anthropic.APIError) {
+    console.error(`\n❌ 接口返回错误（HTTP ${err.status}）：${err.message}`);
   } else {
     console.error("\n❌ 出错了：", err);
   }

@@ -24,6 +24,9 @@ ant auth login
 
 # 方式二：环境变量
 export ANTHROPIC_API_KEY=sk-ant-...
+
+# 方式三：.env 文件（项目已内置 dotenv 自动加载）
+cp .env.example .env   # 然后把 key 填进去
 ```
 
 ### 3. 运行
