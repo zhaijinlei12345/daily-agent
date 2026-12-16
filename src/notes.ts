@@ -3,16 +3,12 @@ import path from "node:path";
 
 const NOTES_DIR = process.env.NOTES_DIR ?? path.join(process.cwd(), "notes");
 
-// 把模型/用户提供的文件名规范化，并限制在笔记目录内，防止路径穿越。
+// 把模型/用户提供的文件名规范化：允许根目录内的子目录，但拒绝逃出根目录。
 function resolveNotePath(filename: string): string {
-  const base = path.basename(filename); // 去掉任何目录部分
-  if (!base || base === "." || base === "..") {
-    throw new Error(`非法的文件名：${filename}`);
-  }
-  const withExt = base.endsWith(".md") ? base : `${base}.md`;
+  const withExt = filename.endsWith(".md") ? filename : `${filename}.md`;
   const target = path.resolve(NOTES_DIR, withExt);
   const relative = path.relative(NOTES_DIR, target);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(`非法的文件名：${filename}`);
   }
   return target;
@@ -23,8 +19,8 @@ export async function ensureNotesDir(): Promise<void> {
 }
 
 export async function saveNote(filename: string, content: string): Promise<string> {
-  await ensureNotesDir();
   const target = resolveNotePath(filename);
+  await fs.mkdir(path.dirname(target), { recursive: true }); // 自动创建子目录
   await fs.writeFile(target, content, "utf-8");
   return target;
 }
@@ -34,10 +30,24 @@ export async function readNote(filename: string): Promise<string> {
   return fs.readFile(target, "utf-8");
 }
 
+// 递归遍历目录，收集所有 .md 文件的相对路径（含子目录）
+async function walk(dir: string, prefix = ""): Promise<string[]> {
+  const results: string[] = [];
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      results.push(...(await walk(path.join(dir, entry.name), rel)));
+    } else if (entry.name.endsWith(".md")) {
+      results.push(rel);
+    }
+  }
+  return results;
+}
+
 export async function listNotes(): Promise<string[]> {
   await ensureNotesDir();
-  const entries = await fs.readdir(NOTES_DIR);
-  return entries.filter((f) => f.endsWith(".md")).sort();
+  return (await walk(NOTES_DIR)).sort();
 }
 
 export { NOTES_DIR };

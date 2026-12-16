@@ -50,6 +50,7 @@ npm run agent -- "查一下 Vue3 和 React 的差异，整理成笔记"
 npm run agent -- "调研 2026 年前端构建工具趋势，写一篇笔记"
 npm run agent -- "我有哪些笔记？"
 npm run agent -- "读一下 vue3-vs-react 这篇笔记，补充状态管理部分的对比"
+npm run agent -- "帮我看看 AI 趋势结论，保存到 前端 文件夹"
 ```
 
 ## 项目结构

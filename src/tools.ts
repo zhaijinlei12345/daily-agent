@@ -12,7 +12,7 @@ export const noteTools: Anthropic.Tool[] = [
       properties: {
         filename: {
           type: "string",
-          description: "笔记文件名，不要带路径和 .md 后缀，例如 'vue3-vs-react'",
+          description: "笔记文件名，不带 .md 后缀。若用户指定了存放文件夹，用子目录表示，例如「保存到 1 文件夹」→ '1/ai趋势结论'",
         },
         content: { type: "string", description: "完整的 Markdown 内容" },
       },
