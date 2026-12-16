@@ -1,19 +1,21 @@
 import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
-import { listNotesTool, readNoteTool, saveNoteTool } from "./tools.js";
+import { executeNoteTool, noteTools } from "./tools.js";
 import { NOTES_DIR } from "./notes.js";
 
-const MODEL = process.env.MODEL ?? "claude-opus-5-5";
-const MAX_ITERATIONS = 20; // 防止模型无限调用工具、失控烧钱
+// 模型默认取环境变量，否则用 DeepSeek 的 v4-pro（本项目默认跑 DeepSeek）
+const MODEL = process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
+const MAX_ITERATIONS = 20; // 防止模型无限调工具、失控烧钱
+const MAX_TOKENS = 16000;
 
-// 按 claude-opus-5-5 价格估算（美元 / 每百万 token），换了模型需要同步改
-const INPUT_PRICE_PER_MTok = 4;
-const OUTPUT_PRICE_PER_MTok = 20;
+// DeepSeek 大致价格（美元 / 每百万 token），仅供参考，以官方为准
+const INPUT_PRICE_PER_MTok = 0.27;
+const OUTPUT_PRICE_PER_MTok = 1.1;
 
 const SYSTEM_PROMPT = `你是一个「日常效率助手」。用户交给你一个任务，你要自己决定怎么做，通常包括：
 
-1. 需要事实或最新信息时，用 web_search 搜索、用 web_fetch 抓取网页；
-2. 把结果整理成结构清晰、要点明确的中文 Markdown，信息来自网页时在笔记里附上来源链接；
+1. 需要事实或最新信息时，用 web_search 搜索；
+2. 把结果整理成结构清晰、要点明确的中文 Markdown，信息来自网页时在笔记里附上来源；
 3. 用 save_note 保存成笔记，文件名用有意义的短横线命名（如 "vue3-vs-react"）；
 4. 完成后用一两句话总结：保存到了哪里、有哪些要点。
 
@@ -31,33 +33,30 @@ async function main() {
 
   console.log(`\n📋 任务：${task}\n`);
 
-  const runner = client.beta.messages.toolRunner({
-    model: MODEL,
-    max_tokens: 16000,
-    max_iterations: MAX_ITERATIONS,
-    // 系统提示词是稳定前缀，加缓存标记，多轮调用时命中缓存更省钱
-    system: [
-      { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
-    ],
-    tools: [
-      saveNoteTool,
-      readNoteTool,
-      listNotesTool,
-      { type: "web_search_20260318", name: "web_search", max_uses: 10 },
-      { type: "web_fetch_20260318", name: "web_fetch", max_uses: 8 },
-    ],
-    messages: [{ role: "user", content: task }],
-  });
+  const tools = [
+    ...noteTools,
+    { type: "web_search_20250305", name: "web_search" } as const,
+  ];
 
-  // 统计整个会话的 token 用量，跑完打印估算成本
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: task }];
+
   let inputTokens = 0;
   let outputTokens = 0;
 
-  for await (const message of runner) {
-    inputTokens += message.usage?.input_tokens ?? 0;
-    outputTokens += message.usage?.output_tokens ?? 0;
+  // 手动 agent 循环：问模型 → 模型要调工具 → 执行 → 把结果喂回去 → 直到结束
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    const response = await client.messages.create({
+      model: MODEL,
+      max_tokens: MAX_TOKENS,
+      system: SYSTEM_PROMPT,
+      tools,
+      messages,
+    });
 
-    for (const block of message.content) {
+    inputTokens += response.usage.input_tokens;
+    outputTokens += response.usage.output_tokens;
+
+    for (const block of response.content) {
       if (block.type === "text") {
         process.stdout.write(block.text);
       } else if (block.type === "tool_use") {
@@ -70,13 +69,36 @@ async function main() {
           console.log(`\n📚 列出已有笔记`);
         }
       } else if (block.type === "server_tool_use") {
-        if (block.name === "web_search") {
-          console.log(`\n🔍 联网搜索中…`);
-        } else if (block.name === "web_fetch") {
-          console.log(`\n📄 抓取网页中…`);
-        }
+        console.log(`\n🔍 联网搜索中…`);
       }
     }
+
+    if (response.stop_reason === "end_turn") break;
+
+    // 服务端工具（web_search）达到轮次上限时，原样回传后继续
+    if (response.stop_reason === "pause_turn") {
+      messages.push({ role: "assistant", content: response.content });
+      continue;
+    }
+
+    if (response.stop_reason === "refusal") {
+      console.log("\n⚠️ 模型拒绝了本次请求。");
+      break;
+    }
+
+    // 执行自定义工具（save_note / read_note / list_notes）
+    const toolUses = response.content.filter(
+      (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
+    );
+
+    messages.push({ role: "assistant", content: response.content });
+
+    const toolResults: Anthropic.ToolResultBlockParam[] = [];
+    for (const tool of toolUses) {
+      const result = await executeNoteTool(tool.name, tool.input);
+      toolResults.push({ type: "tool_result", tool_use_id: tool.id, content: result });
+    }
+    messages.push({ role: "user", content: toolResults });
   }
 
   const costUsd =
@@ -90,10 +112,9 @@ async function main() {
 }
 
 main().catch((err) => {
-  // 从具体到笼统的顺序判断，给用户最明确的提示
   if (err instanceof Anthropic.AuthenticationError) {
-    console.error("\n❌ 认证失败：没有可用的 Claude 凭据。");
-    console.error("   请运行 `ant auth login` 登录，或在 .env 里设置 ANTHROPIC_API_KEY。");
+    console.error("\n❌ 认证失败：没有可用的凭据。");
+    console.error("   请设置 ANTHROPIC_BASE_URL 和 ANTHROPIC_AUTH_TOKEN（或 API key）。");
   } else if (err instanceof Anthropic.RateLimitError) {
     console.error("\n❌ 触发限流了，稍等一会儿再试。");
   } else if (err instanceof Anthropic.APIConnectionError) {
