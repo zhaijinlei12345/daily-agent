@@ -44,6 +44,7 @@ async function main() {
   let outputTokens = 0;
 
   // 手动 agent 循环：问模型 → 模型要调工具 → 执行 → 把结果喂回去 → 直到结束
+  let finished = false;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     const response = await client.messages.create({
       model: MODEL,
@@ -73,7 +74,10 @@ async function main() {
       }
     }
 
-    if (response.stop_reason === "end_turn") break;
+    if (response.stop_reason === "end_turn") {
+      finished = true;
+      break;
+    }
 
     // 服务端工具（web_search）达到轮次上限时，原样回传后继续
     if (response.stop_reason === "pause_turn") {
@@ -86,6 +90,12 @@ async function main() {
       break;
     }
 
+    // 输出被截断（达到 max_tokens），继续跑只会拿到残缺结果，直接结束
+    if (response.stop_reason === "max_tokens") {
+      console.log("\n⚠️ 输出达到上限被截断，请把任务拆小一点。");
+      break;
+    }
+
     // 执行自定义工具（save_note / read_note / list_notes）
     const toolUses = response.content.filter(
       (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
@@ -95,10 +105,27 @@ async function main() {
 
     const toolResults: Anthropic.ToolResultBlockParam[] = [];
     for (const tool of toolUses) {
-      const result = await executeNoteTool(tool.name, tool.input);
-      toolResults.push({ type: "tool_result", tool_use_id: tool.id, content: result });
+      let result: string;
+      let isError = false;
+      try {
+        result = await executeNoteTool(tool.name, tool.input);
+      } catch (err) {
+        // 工具异常不崩溃整个流程，把错误喂回模型让它自己想办法
+        result = `工具执行出错：${(err as Error).message}`;
+        isError = true;
+      }
+      toolResults.push({
+        type: "tool_result",
+        tool_use_id: tool.id,
+        content: result,
+        is_error: isError,
+      });
     }
     messages.push({ role: "user", content: toolResults });
+  }
+
+  if (!finished) {
+    console.log("\n⚠️ 达到最大轮次上限，可能有任务没完成。");
   }
 
   const costUsd =
