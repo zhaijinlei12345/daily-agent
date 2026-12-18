@@ -46,21 +46,23 @@ async function main() {
   // 手动 agent 循环：问模型 → 模型要调工具 → 执行 → 把结果喂回去 → 直到结束
   let finished = false;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await client.messages.create({
+    // 流式输出：文字逐段实时打印，而不是等整轮跑完才一次性出现
+    const stream = client.messages.stream({
       model: MODEL,
       max_tokens: MAX_TOKENS,
       system: SYSTEM_PROMPT,
       tools,
       messages,
     });
+    stream.on("text", (delta) => process.stdout.write(delta));
+
+    const response = await stream.finalMessage();
 
     inputTokens += response.usage.input_tokens;
     outputTokens += response.usage.output_tokens;
 
     for (const block of response.content) {
-      if (block.type === "text") {
-        process.stdout.write(block.text);
-      } else if (block.type === "tool_use") {
+      if (block.type === "tool_use") {
         const input = block.input as { filename?: string };
         if (block.name === "save_note") {
           console.log(`\n💾 保存笔记：${input.filename ?? ""}.md`);
