@@ -7,7 +7,7 @@
 ## 它能做什么
 
 - 🔍 联网搜索（`web_search`，服务端自动执行）
-- 📝 把信息整理成 Markdown 笔记（`save_note` / `read_note` / `list_notes` 三个自定义工具）
+- 📝 笔记管理（`save_note` / `read_note` / `list_notes` / `delete_note` / `rename_note` 五个自定义工具）
 - 🤖 真正的 agent 循环：模型多步推理，自动决定每一步调用哪个工具
 - 💰 每次运行结束打印 token 用量和估算成本
 
@@ -58,7 +58,7 @@ npm run agent -- "帮我看看 AI 趋势结论，保存到 前端 文件夹"
 ```
 src/
   index.ts    # 入口：解析参数、手动 agent 循环、打印进度与成本
-  tools.ts    # 三个笔记工具的定义与执行（save_note / read_note / list_notes）
+  tools.ts    # 五个笔记工具的定义与执行（save / read / list / delete / rename）
   notes.ts    # 笔记文件读写 + 路径安全（防路径穿越）
 ```
 

@@ -44,6 +44,7 @@ async function main() {
   let outputTokens = 0;
 
   // 手动 agent 循环：问模型 → 模型要调工具 → 执行 → 把结果喂回去 → 直到结束
+  // finished = 有意结束（end_turn / refusal / max_tokens）；false 表示跑满轮次上限被迫退出
   let finished = false;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     // 流式输出：文字逐段实时打印，而不是等整轮跑完才一次性出现
@@ -63,13 +64,17 @@ async function main() {
 
     for (const block of response.content) {
       if (block.type === "tool_use") {
-        const input = block.input as { filename?: string };
+        const input = block.input as { filename?: string; old_name?: string; new_name?: string };
         if (block.name === "save_note") {
           console.log(`\n💾 保存笔记：${input.filename ?? ""}.md`);
         } else if (block.name === "read_note") {
           console.log(`\n📖 读取笔记：${input.filename ?? ""}`);
         } else if (block.name === "list_notes") {
           console.log(`\n📚 列出已有笔记`);
+        } else if (block.name === "delete_note") {
+          console.log(`\n🗑️ 删除笔记：${input.filename ?? ""}`);
+        } else if (block.name === "rename_note") {
+          console.log(`\n✏️ 重命名笔记：${input.old_name ?? ""} → ${input.new_name ?? ""}`);
         }
       } else if (block.type === "server_tool_use") {
         console.log(`\n🔍 联网搜索中…`);
@@ -89,12 +94,14 @@ async function main() {
 
     if (response.stop_reason === "refusal") {
       console.log("\n⚠️ 模型拒绝了本次请求。");
+      finished = true;
       break;
     }
 
     // 输出被截断（达到 max_tokens），继续跑只会拿到残缺结果，直接结束
     if (response.stop_reason === "max_tokens") {
       console.log("\n⚠️ 输出达到上限被截断，请把任务拆小一点。");
+      finished = true;
       break;
     }
 

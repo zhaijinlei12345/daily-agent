@@ -30,6 +30,20 @@ export async function readNote(filename: string): Promise<string> {
   return fs.readFile(target, "utf-8");
 }
 
+export async function deleteNote(filename: string): Promise<string> {
+  const target = resolveNotePath(filename);
+  await fs.unlink(target);
+  return target;
+}
+
+export async function renameNote(oldName: string, newName: string): Promise<string> {
+  const oldTarget = resolveNotePath(oldName);
+  const newTarget = resolveNotePath(newName);
+  await fs.mkdir(path.dirname(newTarget), { recursive: true });
+  await fs.rename(oldTarget, newTarget);
+  return newTarget;
+}
+
 // 递归遍历目录，收集所有 .md 文件的相对路径（含子目录）
 async function walk(dir: string, prefix = ""): Promise<string[]> {
   const results: string[] = [];
