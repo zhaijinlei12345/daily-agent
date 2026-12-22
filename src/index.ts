@@ -1,5 +1,6 @@
 import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
+import { createInterface } from "node:readline";
 import { executeNoteTool, noteTools } from "./tools.js";
 import { NOTES_DIR } from "./notes.js";
 
@@ -21,29 +22,22 @@ const SYSTEM_PROMPT = `你是一个「日常效率助手」。用户交给你一
 
 默认用中文回复。如果用户只是提问，就正常回答，不必强行保存笔记。`;
 
-async function main() {
-  const task = process.argv.slice(2).join(" ").trim();
-  if (!task) {
-    console.error('用法：npm run agent -- "你的任务"');
-    console.error('示例：npm run agent -- "查一下 Vue3 和 React 的差异，整理成笔记"');
-    process.exit(1);
-  }
+const tools = [
+  ...noteTools,
+  { type: "web_search_20250305", name: "web_search" } as const,
+];
 
-  const client = new Anthropic();
-
-  console.log(`\n📋 任务：${task}\n`);
-
-  const tools = [
-    ...noteTools,
-    { type: "web_search_20250305", name: "web_search" } as const,
-  ];
-
-  const messages: Anthropic.MessageParam[] = [{ role: "user", content: task }];
+// 跑一轮：把用户消息追加进历史，循环「问模型 → 执行工具 → 喂回去」直到结束，最后打印本轮成本
+async function runTurn(
+  client: Anthropic,
+  messages: Anthropic.MessageParam[],
+  userMessage: string,
+): Promise<void> {
+  messages.push({ role: "user", content: userMessage });
 
   let inputTokens = 0;
   let outputTokens = 0;
 
-  // 手动 agent 循环：问模型 → 模型要调工具 → 执行 → 把结果喂回去 → 直到结束
   // finished = 有意结束（end_turn / refusal / max_tokens）；false 表示跑满轮次上限被迫退出
   let finished = false;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
@@ -105,7 +99,7 @@ async function main() {
       break;
     }
 
-    // 执行自定义工具（save_note / read_note / list_notes）
+    // 执行自定义工具（save_note / read_note / list_notes / delete_note / rename_note）
     const toolUses = response.content.filter(
       (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
     );
@@ -141,10 +135,43 @@ async function main() {
     (inputTokens / 1_000_000) * INPUT_PRICE_PER_MTok +
     (outputTokens / 1_000_000) * OUTPUT_PRICE_PER_MTok;
 
-  console.log(`\n\n✅ 完成。笔记目录：${NOTES_DIR}`);
   console.log(
-    `   本次用量：输入 ${inputTokens} / 输出 ${outputTokens} tokens，约 $${costUsd.toFixed(4)}\n`,
+    `\n   本次用量：输入 ${inputTokens} / 输出 ${outputTokens} tokens，约 $${costUsd.toFixed(4)}\n`,
   );
+}
+
+async function main() {
+  const task = process.argv.slice(2).join(" ").trim();
+
+  const client = new Anthropic();
+  const messages: Anthropic.MessageParam[] = [];
+
+  // 一次性模式：命令行带了任务，跑完退出
+  if (task) {
+    console.log(`\n📋 任务：${task}\n`);
+    await runTurn(client, messages, task);
+    return;
+  }
+
+  // 交互模式：不带参数启动，多轮连续对话（上下文保持），输入 exit 退出
+  console.log(`\n🤖 日常效率助手 —— 连续多轮对话（笔记目录：${NOTES_DIR}）\n`);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  process.stdout.write("你> ");
+
+  for await (const line of rl) {
+    const input = line.trim();
+    if (!input) {
+      process.stdout.write("你> ");
+      continue;
+    }
+    if (input === "exit" || input === "quit" || input === "退出") {
+      console.log("再见 👋");
+      rl.close();
+      break;
+    }
+    await runTurn(client, messages, input);
+    process.stdout.write("你> ");
+  }
 }
 
 main().catch((err) => {
