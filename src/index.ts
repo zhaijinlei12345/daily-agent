@@ -8,6 +8,7 @@ import { NOTES_DIR } from "./notes.js";
 const MODEL = process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
 const MAX_ITERATIONS = 20; // 防止模型无限调工具、失控烧钱
 const MAX_TOKENS = 16000;
+const CONTEXT_WARN_TOKENS = 100_000; // 上下文超过这个输入 token 数就提示用户（DeepSeek 1M 窗口）
 
 // DeepSeek 大致价格（美元 / 每百万 token），仅供参考，以官方为准
 const INPUT_PRICE_PER_MTok = 0.27;
@@ -32,11 +33,12 @@ async function runTurn(
   client: Anthropic,
   messages: Anthropic.MessageParam[],
   userMessage: string,
-): Promise<void> {
+): Promise<number> {
   messages.push({ role: "user", content: userMessage });
 
   let inputTokens = 0;
   let outputTokens = 0;
+  let lastInputTokens = 0; // 本轮最后一次请求的输入 token 数 = 当前上下文大小
 
   // finished = 有意结束（end_turn / refusal / max_tokens）；false 表示跑满轮次上限被迫退出
   let finished = false;
@@ -55,6 +57,7 @@ async function runTurn(
 
     inputTokens += response.usage.input_tokens;
     outputTokens += response.usage.output_tokens;
+    lastInputTokens = response.usage.input_tokens;
 
     for (const block of response.content) {
       if (block.type === "tool_use") {
@@ -76,6 +79,8 @@ async function runTurn(
     }
 
     if (response.stop_reason === "end_turn") {
+      // 把最终回复也存进历史，这样交互模式下下一轮能引用之前的回答
+      messages.push({ role: "assistant", content: response.content });
       finished = true;
       break;
     }
@@ -138,6 +143,8 @@ async function runTurn(
   console.log(
     `\n   本次用量：输入 ${inputTokens} / 输出 ${outputTokens} tokens，约 $${costUsd.toFixed(4)}\n`,
   );
+
+  return lastInputTokens;
 }
 
 async function main() {
@@ -169,7 +176,21 @@ async function main() {
       rl.close();
       break;
     }
-    await runTurn(client, messages, input);
+    if (input === "/clear") {
+      messages.length = 0;
+      console.log("对话已重置。");
+      process.stdout.write("你> ");
+      continue;
+    }
+    if (input === "/help") {
+      console.log("命令：/clear 重置对话 · /help 帮助 · exit 退出");
+      process.stdout.write("你> ");
+      continue;
+    }
+    const lastInputTokens = await runTurn(client, messages, input);
+    if (lastInputTokens > CONTEXT_WARN_TOKENS) {
+      console.log(`⚠️ 上下文已较长（约 ${lastInputTokens} tokens），可输入 /clear 重置对话。`);
+    }
     process.stdout.write("你> ");
   }
 }

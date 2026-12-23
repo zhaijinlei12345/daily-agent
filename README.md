@@ -40,7 +40,7 @@ ANTHROPIC_AUTH_TOKEN=sk-你的DeepSeek密钥
 
 ```bash
 npm run agent -- "查一下 Vue3 和 React 的差异，整理成笔记"
-npm run agent        # 不带参数 = 交互模式，连续多轮对话，输入 exit 退出
+npm run agent        # 不带参数 = 交互模式，连续多轮对话（exit 退出 / /clear 重置 / /help 帮助）
 ```
 
 笔记会保存到 `./notes/`（可用 `NOTES_DIR` 改路径）。
