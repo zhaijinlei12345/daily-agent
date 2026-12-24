@@ -8,7 +8,8 @@ import { NOTES_DIR } from "./notes.js";
 const MODEL = process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
 const MAX_ITERATIONS = 20; // 防止模型无限调工具、失控烧钱
 const MAX_TOKENS = 16000;
-const CONTEXT_WARN_TOKENS = 100_000; // 上下文超过这个输入 token 数就提示用户（DeepSeek 1M 窗口）
+const CONTEXT_WARN_TOKENS = Number(process.env.CONTEXT_WARN_TOKENS ?? 100_000); // 提示阈值
+const COMPACT_THRESHOLD = Number(process.env.COMPACT_THRESHOLD ?? 300_000); // 自动压缩阈值（DeepSeek 1M 窗口）
 
 // DeepSeek 大致价格（美元 / 每百万 token），仅供参考，以官方为准
 const INPUT_PRICE_PER_MTok = 0.27;
@@ -147,6 +148,60 @@ async function runTurn(
   return lastInputTokens;
 }
 
+// 找到最后一个「真实用户输入」的位置（content 是字符串，而不是 tool_result 数组），
+// 从这里开始保留最近一轮，更早的压缩掉。
+function findLastTurnStart(messages: Anthropic.MessageParam[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user" && typeof m.content === "string") {
+      return i;
+    }
+  }
+  return 0;
+}
+
+// 用模型把一段历史总结成摘要
+async function summarize(client: Anthropic, msgs: Anthropic.MessageParam[]): Promise<string> {
+  const response = await client.messages.create({
+    model: MODEL,
+    max_tokens: 2000,
+    messages: [
+      ...msgs,
+      {
+        role: "user",
+        content: "请把以上对话总结成简洁摘要，保留：用户偏好、已保存的笔记文件名、未完成的任务。",
+      },
+    ],
+  });
+  let summary = "";
+  for (const block of response.content) {
+    if (block.type === "text") {
+      summary = block.text;
+      break;
+    }
+  }
+  return summary.trim();
+}
+
+// 压缩历史：保留最近一轮，更早的用摘要替换
+async function compactHistory(client: Anthropic, messages: Anthropic.MessageParam[]): Promise<void> {
+  const turnStart = findLastTurnStart(messages);
+  if (turnStart <= 1) return; // 历史太短，没必要压缩
+
+  const old = messages.slice(0, turnStart);
+  const recent = messages.slice(turnStart);
+
+  try {
+    const summary = await summarize(client, old);
+    messages.length = 0;
+    messages.push({ role: "user", content: `【之前对话的摘要，供你参考】\n${summary}` });
+    messages.push(...recent);
+  } catch (err) {
+    // 压缩失败就不动历史，别把整个会话搞崩
+    console.log(`\n⚠️ 自动压缩失败，跳过：${(err as Error).message}`);
+  }
+}
+
 async function main() {
   const task = process.argv.slice(2).join(" ").trim();
 
@@ -188,7 +243,10 @@ async function main() {
       continue;
     }
     const lastInputTokens = await runTurn(client, messages, input);
-    if (lastInputTokens > CONTEXT_WARN_TOKENS) {
+    if (lastInputTokens > COMPACT_THRESHOLD) {
+      console.log(`\n🔧 上下文已较长（约 ${lastInputTokens} tokens），自动压缩旧对话…`);
+      await compactHistory(client, messages);
+    } else if (lastInputTokens > CONTEXT_WARN_TOKENS) {
       console.log(`⚠️ 上下文已较长（约 ${lastInputTokens} tokens），可输入 /clear 重置对话。`);
     }
     process.stdout.write("你> ");
