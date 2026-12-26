@@ -2,7 +2,7 @@ import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import { createInterface } from "node:readline";
 import { executeNoteTool, noteTools } from "./tools.js";
-import { NOTES_DIR } from "./notes.js";
+import { notesDir } from "./notes.js";
 
 // 模型默认取环境变量，否则用 DeepSeek 的 v4-pro（本项目默认跑 DeepSeek）
 const MODEL = process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
@@ -202,8 +202,53 @@ async function compactHistory(client: Anthropic, messages: Anthropic.MessagePara
   }
 }
 
+// 解析命令行参数：把 --xxx 选项摘出来，剩下的拼成任务文本
+function parseArgs(argv: string[]): { help: boolean; notesDir?: string; task: string } {
+  const rest: string[] = [];
+  let help = false;
+  let notesDir: string | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--notes-dir" && argv[i + 1]) {
+      notesDir = argv[++i];
+    } else {
+      rest.push(arg);
+    }
+  }
+
+  return { help, notesDir, task: rest.join(" ").trim() };
+}
+
+function printHelp(): void {
+  console.log(`日常效率助手 —— 联网搜索 + Markdown 笔记
+
+用法：
+  npm run agent -- "任务"                          一次性执行任务
+  npm run agent                                   交互模式（连续对话）
+  npm run agent -- --notes-dir ~/我的笔记 "任务"     指定笔记目录
+
+选项：
+  --notes-dir <路径>   笔记保存目录（默认 ./notes，也可用 NOTES_DIR 环境变量）
+  --help, -h           显示本帮助
+
+交互模式命令：/clear 重置对话 · /help 帮助 · exit 退出`);
+}
+
 async function main() {
-  const task = process.argv.slice(2).join(" ").trim();
+  const { help, notesDir: customNotesDir, task } = parseArgs(process.argv.slice(2));
+
+  if (help) {
+    printHelp();
+    return;
+  }
+
+  // --notes-dir 覆盖笔记根目录（notes.ts 的 notesDir() 会读到这个环境变量）
+  if (customNotesDir) {
+    process.env.NOTES_DIR = customNotesDir;
+  }
 
   const client = new Anthropic();
   const messages: Anthropic.MessageParam[] = [];
@@ -216,7 +261,7 @@ async function main() {
   }
 
   // 交互模式：不带参数启动，多轮连续对话（上下文保持），输入 exit 退出
-  console.log(`\n🤖 日常效率助手 —— 连续多轮对话（笔记目录：${NOTES_DIR}）\n`);
+  console.log(`\n🤖 日常效率助手 —— 连续多轮对话（笔记目录：${notesDir()}）\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   process.stdout.write("你> ");
 

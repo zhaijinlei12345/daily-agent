@@ -85,5 +85,5 @@ src/
 
 - 加新工具：在 `src/tools.ts` 里给 `noteTools` 加一个定义 + 在 `executeNoteTool` 里加一个分支。
 - 换模型：设置 `MODEL` 环境变量。
-- 笔记目录：默认 `./notes`，用 `NOTES_DIR` 改。
+- 笔记目录：默认 `./notes`，用 `--notes-dir` 参数或 `NOTES_DIR` 环境变量改。
 - 切回真正的 Anthropic API：把 `.env` 里的 `ANTHROPIC_BASE_URL` 去掉（或改成 `https://api.anthropic.com`），`ANTHROPIC_AUTH_TOKEN` 换成你的 Anthropic key，`MODEL` 设成 `claude-opus-5-5`，并把 `index.ts` 里的 `web_search_20250305` 换成 `web_search_20260318`。
