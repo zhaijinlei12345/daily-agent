@@ -10,6 +10,9 @@ const MAX_ITERATIONS = 20; // 防止模型无限调工具、失控烧钱
 const MAX_TOKENS = 16000;
 const CONTEXT_WARN_TOKENS = Number(process.env.CONTEXT_WARN_TOKENS ?? 100_000); // 提示阈值
 const COMPACT_THRESHOLD = Number(process.env.COMPACT_THRESHOLD ?? 300_000); // 自动压缩阈值（DeepSeek 1M 窗口）
+// 摘要（上下文压缩）是轻量任务，用便宜的快速模型，省成本
+const SUMMARIZE_MODEL =
+  process.env.SUMMARIZE_MODEL ?? process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? "deepseek-v4-flash";
 
 // DeepSeek 大致价格（美元 / 每百万 token），仅供参考，以官方为准
 const INPUT_PRICE_PER_MTok = 0.27;
@@ -163,7 +166,7 @@ function findLastTurnStart(messages: Anthropic.MessageParam[]): number {
 // 用模型把一段历史总结成摘要
 async function summarize(client: Anthropic, msgs: Anthropic.MessageParam[]): Promise<string> {
   const response = await client.messages.create({
-    model: MODEL,
+    model: SUMMARIZE_MODEL,
     max_tokens: 2000,
     messages: [
       ...msgs,
