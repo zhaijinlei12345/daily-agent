@@ -63,6 +63,11 @@ export const noteTools: Anthropic.Tool[] = [
       required: ["old_name", "new_name"],
     },
   },
+  {
+    name: "get_now",
+    description: "获取当前日期和时间。当用户问「今天几号 / 现在几点 / 今天星期几」时调用。",
+    input_schema: { type: "object", properties: {} },
+  },
 ];
 
 // 执行自定义工具：校验入参后调用对应的笔记操作，返回给模型的结果文本
@@ -117,6 +122,9 @@ export async function executeNoteTool(name: string, input: unknown): Promise<str
         }
         return `重命名失败：${(err as Error).message}`;
       }
+    }
+    case "get_now": {
+      return new Date().toLocaleString("zh-CN");
     }
     default:
       return `未知工具：${name}`;

@@ -76,6 +76,8 @@ async function runTurn(
           console.log(`\n🗑️ 删除笔记：${input.filename ?? ""}`);
         } else if (block.name === "rename_note") {
           console.log(`\n✏️ 重命名笔记：${input.old_name ?? ""} → ${input.new_name ?? ""}`);
+        } else if (block.name === "get_now") {
+          console.log(`\n🕐 获取当前时间`);
         }
       } else if (block.type === "server_tool_use") {
         console.log(`\n🔍 联网搜索中…`);
