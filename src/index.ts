@@ -4,8 +4,10 @@ import { createInterface } from "node:readline";
 import { executeNoteTool, noteTools } from "./tools.js";
 import { notesDir } from "./notes.js";
 
-// 模型默认取环境变量，否则用 DeepSeek 的 v4-pro（本项目默认跑 DeepSeek）
-const MODEL = process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
+// 主模型：可用 --model 参数 / MODEL 环境变量 / ANTHROPIC_MODEL 环境变量覆盖，否则用 DeepSeek v4-pro
+function modelName(): string {
+  return process.env.MODEL ?? process.env.ANTHROPIC_MODEL ?? "deepseek-v4-pro";
+}
 const MAX_ITERATIONS = 20; // 防止模型无限调工具、失控烧钱
 const MAX_TOKENS = 16000;
 const CONTEXT_WARN_TOKENS = Number(process.env.CONTEXT_WARN_TOKENS ?? 100_000); // 提示阈值
@@ -49,7 +51,7 @@ async function runTurn(
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     // 流式输出：文字逐段实时打印，而不是等整轮跑完才一次性出现
     const stream = client.messages.stream({
-      model: MODEL,
+      model: modelName(),
       max_tokens: MAX_TOKENS,
       system: SYSTEM_PROMPT,
       tools,
@@ -208,10 +210,11 @@ async function compactHistory(client: Anthropic, messages: Anthropic.MessagePara
 }
 
 // 解析命令行参数：把 --xxx 选项摘出来，剩下的拼成任务文本
-function parseArgs(argv: string[]): { help: boolean; notesDir?: string; task: string } {
+function parseArgs(argv: string[]): { help: boolean; notesDir?: string; model?: string; task: string } {
   const rest: string[] = [];
   let help = false;
   let notesDir: string | undefined;
+  let model: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -219,12 +222,14 @@ function parseArgs(argv: string[]): { help: boolean; notesDir?: string; task: st
       help = true;
     } else if (arg === "--notes-dir" && argv[i + 1]) {
       notesDir = argv[++i];
+    } else if (arg === "--model" && argv[i + 1]) {
+      model = argv[++i];
     } else {
       rest.push(arg);
     }
   }
 
-  return { help, notesDir, task: rest.join(" ").trim() };
+  return { help, notesDir, model, task: rest.join(" ").trim() };
 }
 
 function printHelp(): void {
@@ -237,13 +242,14 @@ function printHelp(): void {
 
 选项：
   --notes-dir <路径>   笔记保存目录（默认 ./notes，也可用 NOTES_DIR 环境变量）
+  --model <名称>       覆盖主模型（默认 deepseek-v4-pro）
   --help, -h           显示本帮助
 
 交互模式命令：/clear 重置对话 · /help 帮助 · exit 退出`);
 }
 
 async function main() {
-  const { help, notesDir: customNotesDir, task } = parseArgs(process.argv.slice(2));
+  const { help, notesDir: customNotesDir, model: customModel, task } = parseArgs(process.argv.slice(2));
 
   if (help) {
     printHelp();
@@ -253,6 +259,10 @@ async function main() {
   // --notes-dir 覆盖笔记根目录（notes.ts 的 notesDir() 会读到这个环境变量）
   if (customNotesDir) {
     process.env.NOTES_DIR = customNotesDir;
+  }
+  // --model 覆盖主模型（modelName() 会读到这个环境变量）
+  if (customModel) {
+    process.env.MODEL = customModel;
   }
 
   const client = new Anthropic();
